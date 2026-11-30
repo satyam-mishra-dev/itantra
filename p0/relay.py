@@ -19,6 +19,12 @@ Rebroadcast waits a random jitter so two relays that heard the same frame don't
 collide; ALERT rebroadcasts with no jitter. Delivery ACKs from the far end ride the
 same flood back, so reliable.py works end-to-end across hops unchanged.
 
+With a team key, pass link=secure.Link(...): every frame is verified (secure.py) before
+dedup, relay or delivery. Forged, replayed and downgraded frames vanish here; the origin
+of an envelope must match the sealed node id. on_receive() then returns the opened inner
+frame, while the sealed bytes are what gets rebroadcast. Legacy frames let through by the
+opt-in go to on_unverified() and are never relayed.
+
 Bearer-agnostic and clock-injected: on_receive() returns what to deliver to the app,
 tick(now) returns what to put on which bearer. Stdlib only.
 """
@@ -77,7 +83,8 @@ class Relay:
     tick(now) -> [(bearer, bytes)]                        delayed rebroadcasts due now
     """
 
-    def __init__(self, my_id, bearers, ttl=DEFAULT_TTL, rng=None, jitter_ms=JITTER_MS):
+    def __init__(self, my_id, bearers, ttl=DEFAULT_TTL, rng=None, jitter_ms=JITTER_MS,
+                 link=None, on_unverified=None):
         self.my_id, self.bearers, self.ttl = my_id, list(bearers), ttl
         self.rng = rng or random.Random(my_id)
         self.jitter = jitter_ms
@@ -85,6 +92,8 @@ class Relay:
         self.pending = []          # [(due, bearer, bytes)]
         self.relayed = 0
         self.dropped = 0
+        self.link = link           # secure.Link with a team key, None = open mode (as before)
+        self.on_unverified = on_unverified or (lambda f: None)
 
     def _remember(self, key):
         self.seen[key] = True
@@ -96,10 +105,26 @@ class Relay:
         self._remember(_key(inner, self.my_id))
         return [(b, env) for b in self.bearers]
 
+    def _admit(self, b, env=None):
+        rx = self.link.admit(b, env=env)   # verify BEFORE dedup / relay / delivery
+        if rx is not None and rx.unverified:
+            self.on_unverified(rx.frame)   # opt-in legacy frame: shown marked, never relayed
+            return None
+        return rx
+
     def on_receive(self, b, bearer, now):
         if not is_envelope(b):
-            return bytes(b)            # legacy peer without relay: deliver as-is, do not relay
+            if self.link is None:
+                return bytes(b)        # legacy peer without relay: deliver as-is, do not relay
+            rx = self._admit(b)
+            return rx.frame if rx else None
         inner, origin, ttl, hops = unwrap(b)
+        deliver = inner
+        if self.link is not None:
+            rx = self._admit(inner, env=b)
+            if rx is None:
+                return None
+            deliver = rx.frame         # deliver the opened frame, rebroadcast the sealed one
         key = _key(inner, origin)
         if key in self.seen:
             self.dropped += 1
@@ -111,7 +136,7 @@ class Relay:
             for out in self.bearers:   # every bearer, including the one it came from: BT is point-to-point
                 self.pending.append((now + delay, out, env))
             self.relayed += 1
-        return inner
+        return deliver
 
     def tick(self, now):
         due = [p for p in self.pending if p[0] <= now]
