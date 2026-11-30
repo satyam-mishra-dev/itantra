@@ -18,7 +18,7 @@ Voice that travels as text. Push-to-talk speech is transcribed **on-device** in 
 | One spoken sentence on the wire | **45 B** — 169× less than cellular voice (AMR-NB), 889× less than raw (G.711) |
 | VarnaCode, all 10 languages | **4.45–5.41 bits/char** — beats Unishox2 and SCSU head-to-head on identical sentences |
 | Real human speech (FLEURS, int8 140 MB packs) | CER hi **2.9%** · bn 4.0% · te 7.8% · ml 9.2% · ta 13.9% · RTF 0.06 |
-| Encrypted sentence (AES-128-GCM) | 73 B — still ~100× under cellular voice |
+| Team-key sentence (SEC: AES-128-GCM, authenticated, replay-protected) | 66 B (+21 B): text, phrases, ACKs and relayed frames all sealed; unverified frames dropped before ACK/relay/UI/audio |
 | Tests | 413 Python assertions across 8 suites · 127 firmware parity cases · 44 JUnit tests (byte-identical to Python via generated vectors) |
 | APK | 54.9 MB incl. full speech runtime; two-phone loop proven on emulators incl. ALERT |
 

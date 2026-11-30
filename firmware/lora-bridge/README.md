@@ -78,5 +78,7 @@ Range expectation: 1–3 km urban, 3–10 km rural line-of-sight at SF9
 ```bash
 python3 test_frame_compat.py   # compiles src/itantra_frame.h on the host and
                                # asserts accept/reject parity with p0/frame.py
+python3 test_sec_compat.py     # same for team-key SEC frames (needs cryptography):
+                               # the bridge relays them unchanged, phones verify
 pio run                        # firmware compiles for esp32dev
 ```
