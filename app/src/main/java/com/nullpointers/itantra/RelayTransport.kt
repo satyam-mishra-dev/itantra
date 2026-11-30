@@ -14,6 +14,10 @@ import kotlin.random.Random
  * legacy peers are delivered as-is and never relayed. Delivery ACKs ride the flood back, so
  * ReliableSender/Receiver work end-to-end across hops without change.
  *
+ * Team key (#13): set [RelayTransport.link] and every frame, enveloped or not, goes through SecureLink.admit
+ * BEFORE dedup, relay or delivery. Forged, replayed and downgraded frames stop here; onFrame gets the opened
+ * inner frame, the sealed bytes are what gets rebroadcast. Opt-in legacy frames go to onUnverified, never relayed.
+ *
  * Wiring (MainActivity.onCreate):
  *     val relay = RelayTransport(myId, onFrame = ::onFrameBytes)
  *     relay.attach(listOf(NsdTransport(..., onFrame = relay::onReceive), BtTransport(..., onFrame = relay::onReceive)))
@@ -63,8 +67,12 @@ class RelayTransport(
     private val jitterMs: IntRange = 20..120,
     /** null = schedule on an internal single thread; tests inject a fake scheduler via [rebroadcastNow]. */
     private val scheduler: ScheduledExecutorService? = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "relay").apply { isDaemon = true } },
+    /** Legacy frames let in by SecureLink.allowLegacy: shown marked, never relayed or ACKed. */
+    private val onUnverified: (ByteArray) -> Unit = {},
 ) : Transport {
     private var bearers: List<Transport> = emptyList()
+    /** Team-key mode: verify everything before dedup / relay / delivery. null = open mode, exactly as before. */
+    @Volatile var link: SecureLink? = null
     private val seen = LinkedHashSet<Long>()
     @Volatile var relayed = 0; private set
     @Volatile var dropped = 0; private set
@@ -87,10 +95,22 @@ class RelayTransport(
 
     private fun broadcast(env: ByteArray) { bearers.forEach { it.send(env) } }
 
-    /** Every bearer's onFrame points here. */
+    /** forged / replayed / downgraded → null (counted in the link); opt-in legacy → onUnverified, then null. */
+    private fun admit(sec: SecureLink, b: ByteArray, env: ByteArray?): ByteArray? {
+        val rx = sec.admit(b, env) ?: return null
+        if (rx.unverified) { onUnverified(rx.frame); return null }
+        return rx.frame
+    }
+
+    /** Every bearer's onFrame points here. With a [link] nothing unverified gets past this function. */
     fun onReceive(b: ByteArray) {
-        if (!RelayEnvelope.isEnvelope(b)) { onFrame(b); return }          // legacy peer: deliver, never relay
+        val sec = link
+        if (!RelayEnvelope.isEnvelope(b)) {                               // legacy peer: deliver, never relay
+            if (sec == null) onFrame(b) else admit(sec, b, null)?.let(onFrame)
+            return
+        }
         val u = try { RelayEnvelope.unwrap(b) } catch (e: IllegalArgumentException) { return }
+        val deliver = if (sec == null) u.inner else admit(sec, u.inner, b) ?: return   // verify BEFORE dedup
         val k = RelayEnvelope.key(u.inner, u.origin)
         synchronized(this) {
             if (k in seen) { dropped++; return }
@@ -103,7 +123,7 @@ class RelayTransport(
             relayed++
             rebroadcastNow?.invoke(env) ?: scheduler?.schedule({ broadcast(env) }, delay, TimeUnit.MILLISECONDS)
         }
-        onFrame(u.inner)
+        onFrame(deliver)                                                  // opened frame; the sealed one was relayed
     }
 
     companion object {

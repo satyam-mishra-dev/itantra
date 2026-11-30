@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private lateinit var vc: VarnaCode
     @Volatile private var speech: SpeechEngine? = null
     private lateinit var transports: List<Transport>   // [relay] — the bearers live inside it
+    private lateinit var relay: RelayTransport
     private lateinit var nsd: NsdTransport
     private lateinit var bt: BtTransport
     private lateinit var transcriptBox: LinearLayout
@@ -79,14 +80,22 @@ class MainActivity : Activity() {
     private val sender = ReliableSender(tries = mapOf(Frame.NORMAL to null, Frame.ALERT to null))
     private val receiver = ReliableReceiver("hi")
     private val seenPhrase = ArrayDeque<Int>()      // phrase frames bypass the receiver (lang=15): dedupe by content, LRU 64
+    // Opt-in legacy frames (team key set, peer not sealing) get their own dedup state: they must never shadow a verified frame.
+    private val legacyRx = ReliableReceiver("hi")
+    private val seenLegacyPhrase = ArrayDeque<Int>()
     private val metaOf = HashMap<Int, TextView>()   // seq → byte chip, gets a ✓ on ACK
     private lateinit var pb: Phrasebook
     private val speakQueue = SpeakQueue()           // clause scheduler: ALERT preempts at a clause boundary, cut message resumes
     private val chipOf = HashMap<Any, TextView>()   // received msgId → chip, gets "first audio N ms"
     private var msgIds = 0
-    // Team key (AES-GCM, +28 B/frame) and location sharing (+7 B) live in prefs; the settings tile edits them.
+    // Team key and location sharing (+7 B) live in prefs; the settings tile edits them. With a key every frame is
+    // sealed (Secure.kt, +21 B) and RelayTransport drops anything it cannot verify before ACK, relay, UI or audio.
     private lateinit var prefs: android.content.SharedPreferences
     @Volatile private var key: ByteArray? = null
+    @Volatile private var link: SecureLink? = null
+    private var nodeId = 0L
+    private lateinit var counter: SecCounter
+    private lateinit var replay: ReplayWindow
     private lateinit var stats: TextView
     private var nSent = 0; private var bytesSent = 0L; private var voiceSec = 0.0   // the on-stage number: text bytes vs a voice call
     private val LINK = "iTantraLink"                // logcat tag: tx/rx/ack with epoch ms for latency measurement
@@ -144,12 +153,24 @@ class MainActivity : Activity() {
         // Flood relay wraps both bearers: A→B→C when A and C can't hear each other (+9 B envelope, TTL 3).
         // myId = 16 bits, stable per install, so a relay node can dedupe our frames across our restarts.
         prefs = getSharedPreferences("itantra", MODE_PRIVATE)
-        key = keyFrom(prefs.getString("teamKey", "") ?: "")
         stats = findViewById(R.id.stats)
         findViewById<View>(R.id.settings).setOnClickListener { showSettings() }
         val myId = prefs.getInt("relayId", -1).takeIf { it >= 0 }
             ?: (1..0xFFFF).random().also { prefs.edit().putInt("relayId", it).apply() }
-        val relay = RelayTransport(myId, onFrame = ::onFrameBytes)
+        // SEC node id = 16 random bits + myId (a relay envelope's origin must equal its low half). Node id and send
+        // counter live in noBackupFilesDir: a backup restored elsewhere must never replay an old counter under our id.
+        val sec = SecStore(java.io.File(noBackupFilesDir, "sec.properties"))
+        nodeId = sec.get("node")?.takeIf { sec.get("ctr") != null && (it and 0xFFFF) == myId.toLong() }
+            ?: ((java.security.SecureRandom().nextInt(0x10000).toLong() shl 16) or myId.toLong()).also {
+                // if this write fails, the counter's own save fails too and tx() sends nothing until one lands
+                try { sec.put("node" to it, "ctr" to 0L) } catch (e: java.io.IOException) { Log.w(LINK, "sec state not saved", e) }
+            }
+        counter = SecCounter({ sec.get("ctr") }, { sec.put("ctr" to it) })
+        replay = ReplayWindow({ sec.get("hwm.$it") }, { n, h ->
+            try { sec.put("hwm.$n" to h) } catch (e: java.io.IOException) { Log.w(LINK, "replay mark not saved", e) }
+        })
+        relay = RelayTransport(myId, onFrame = ::onFrameBytes, onUnverified = ::onUnverified)
+        applyKey(prefs.getString("teamKey", "") ?: "")
         nsd = NsdTransport(this, relay::onReceive) { s -> runOnUiThread { setStatus(s) } }
         bt = BtTransport(this, relay::onReceive) { s -> runOnUiThread { setStatus(s) } }
         relay.attach(listOf(nsd, bt))
@@ -362,7 +383,16 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun tx(f: ByteArray): Int = transports.sumOf { it.send(f) }
+    /** Sealed when a team key is set. Retransmits pass through here too, so each one gets a fresh counter (never a replay). */
+    private fun tx(f: ByteArray): Int {
+        val out = try { link?.seal(f) ?: f } catch (e: Exception) {
+            Log.w(LINK, "not sent: counter could not be reserved", e); return 0   // never unsealed, never a reused counter
+        }
+        return transports.sumOf { it.send(out) }
+    }
+
+    /** Bytes a frame costs on the wire: the byte chip shows what really goes out. */
+    private fun wire(size: Int) = if (link != null) size + Secure.OVERHEAD else size
     private val written = HashMap<Int, Int>()   // seq → peers the last attempt reached (0 ⇒ "queued" chip)
 
     /** Put everything the sender wants on the wire: fresh frames now, retransmits/NACK resends when due. */
@@ -378,9 +408,9 @@ class MainActivity : Activity() {
         val prio = if (alertPill.isSelected) Frame.ALERT else Frame.NORMAL
         setAlert(false) // one-shot: never let the next casual message inherit max-volume
         val s = sender.nextSeq()   // skips seqs still in flight, so a wrap never clobbers a queued frame
-        val frame = Frame.pack(vc, text, l, prio, s, key = key, prosody = prosody, location = myLocation())
+        val frame = Frame.pack(vc, text, l, prio, s, prosody = prosody, location = myLocation())   // tx() seals it
         val best = pb.match(text, l).firstOrNull()   // phrase snap is offered, never auto-sent
-        countSentence(frame.size, if (audioSec > 0.05) audioSec else text.length / 12.0)
+        countSentence(wire(frame.size), if (audioSec > 0.05) audioSec else text.length / 12.0)
         Thread {
             sender.send(frame, prio)
             pump()
@@ -389,7 +419,7 @@ class MainActivity : Activity() {
                 val stt = if (sttMs >= 0)
                     " · STT ${sttMs} ms" + if (audioSec > 0.05) " · RTF %.2f".format(sttMs / 1000.0 / audioSec) else ""
                 else " · typed"
-                metaOf[s] = bubble(text, "${frame.size} B" + (if (prio == Frame.ALERT) " · ALERT" else "") + stt +
+                metaOf[s] = bubble(text, "${wire(frame.size)} B" + (if (prio == Frame.ALERT) " · ALERT" else "") + stt +
                     (if (n == 0) " · queued" else ""), prio == Frame.ALERT, incoming = false)
                 best?.let { offerPhrase(it, prio) }
                 setStatus(if (n == 0) getString(R.string.no_peers) else "connected")
@@ -404,18 +434,23 @@ class MainActivity : Activity() {
             chip.setOnClickListener(null)
             val s = sender.nextSeq()
             val f = pb.pack(c.idx, prio, s, c.n)
-            chip.text = getString(R.string.phrase_sent, f.size)
+            chip.text = getString(R.string.phrase_sent, wire(f.size))
             metaOf[s] = chip
             Thread { sender.send(f, prio); pump() }.start()
         }
     }
 
+    /** Only RelayTransport calls this: with a team key set, after SecureLink.admit verified the frame (bytes = opened inner). */
     private fun onFrameBytes(bytes: ByteArray) {
         if (bytes.size < 6) return
         if (sender.onCtrl(bytes)) return                       // 7-byte delivery ACK/NACK for one of ours
         val seq = bytes[1].toInt() and 0xFF
         Log.i(LINK, "rx seq=$seq bytes=${bytes.size} t=${System.currentTimeMillis()}")
         val tRecv = SystemClock.elapsedRealtime()
+        if (Secure.isSec(bytes)) {                             // no team key here: a keyed team's frame, can't open it
+            runOnUiThread { bubble("corrupt frame dropped", "${bytes.size} B · ${getString(R.string.encrypted_no_key)}", alert = false, incoming = true) }
+            return
+        }
         if (Phrasebook.isPhraseFrame(bytes)) {                 // lang=15: Frame.unpack would throw, so route first
             tx(ReliableCtrl.make(seq, ReliableCtrl.ACK_BYTE))  // ACK before dedupe — a retransmit whose first ACK was lost still gets one
             val h = bytes.contentHashCode()
@@ -438,6 +473,30 @@ class MainActivity : Activity() {
         val msg = r.msg ?: return                              // duplicate: ACKed above, not shown again
         if (msg.prio == Frame.ACK) return                      // roll-call class, not for the transcript
         runOnUiThread { speak(msg, bytes.size, tRecv) }
+    }
+
+    /**
+     * A non-SEC frame let in by the legacy opt-in while a team key is set (RelayTransport never relays these).
+     * Marked "unverified", normal volume and no prosody gain, and nothing here calls tx(): never ACKed.
+     */
+    private fun onUnverified(bytes: ByteArray) {
+        if (bytes.size < 6 || ReliableCtrl.parse(bytes) != null) return   // an unverified ACK/NACK never touches delivery state
+        Log.i(LINK, "rx-unverified seq=${bytes[1].toInt() and 0xFF} bytes=${bytes.size} t=${System.currentTimeMillis()}")
+        val tRecv = SystemClock.elapsedRealtime()
+        val mark = " · " + getString(R.string.unverified) + if ((bytes[0].toInt() and 3) == Frame.ALERT) " ALERT" else ""
+        if (Phrasebook.isPhraseFrame(bytes)) {
+            val h = bytes.contentHashCode()
+            synchronized(seenLegacyPhrase) { if (h in seenLegacyPhrase) return; seenLegacyPhrase.addLast(h); if (seenLegacyPhrase.size > 64) seenLegacyPhrase.removeFirst() }
+            val d = try { pb.unpack(bytes) } catch (e: Exception) { return }
+            runOnUiThread {
+                val l = lang()
+                speak(Frame.Msg(0, l, Frame.NORMAL, d.seq, pb.render(d.idx, l, d.n)), bytes.size, tRecv, extra = " · phrase$mark")
+            }
+            return
+        }
+        val msg = try { legacyRx.ingest(bytes, vc, key).msg } catch (e: Exception) { null } ?: return   // its ctrl list is dropped
+        if (msg.prio == Frame.ACK) return
+        runOnUiThread { speak(msg.copy(prio = Frame.NORMAL, prosody = null), bytes.size, tRecv, extra = mark) }
     }
 
     private fun speak(msg: Frame.Msg, size: Int, tRecv: Long, extra: String = "") {
@@ -693,9 +752,16 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createOneShot(25, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
-    /** SHA-256 of the passphrase, first 16 bytes = AES-128 key; empty passphrase = plaintext frames. */
+    /** SHA-256 of the passphrase, first 16 bytes = the team key (HKDF input for SEC, AES key of old VER_ENC frames); empty = open mode. */
     private fun keyFrom(pass: String): ByteArray? =
         if (pass.isBlank()) null else java.security.MessageDigest.getInstance("SHA-256").digest(pass.trim().toByteArray()).copyOf(16)
+
+    /** Team key on: seal everything we send, verify everything we hear. Same counter + replay state across key changes. */
+    private fun applyKey(pass: String) {
+        key = keyFrom(pass)
+        link = key?.let { SecureLink(it, nodeId, counter, replay, allowLegacy = prefs.getBoolean("allowLegacy", false)) }
+        relay.link = link
+    }
 
     private fun lastFix(): android.location.Location? {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
@@ -761,6 +827,17 @@ class MainActivity : Activity() {
             text = getString(R.string.team_key_note); textSize = 12f; setTextColor(getColor(R.color.inkMuted))
             setPadding((4 * d).toInt(), (8 * d).toInt(), 0, 0)
         }
+        val legacy = android.widget.Switch(this).apply {
+            text = getString(R.string.allow_legacy); isChecked = prefs.getBoolean("allowLegacy", false)
+            textSize = 15f; typeface = resources.getFont(R.font.outfit_medium); setTextColor(getColor(R.color.ink))
+            setPadding((4 * d).toInt(), (10 * d).toInt(), (4 * d).toInt(), (6 * d).toInt())
+        }
+        val drops = link?.drops()?.values?.sum() ?: 0
+        val secNote = TextView(this).apply {
+            text = getString(R.string.sec_dropped, drops, link?.unverified ?: 0); textSize = 12f; setTextColor(getColor(R.color.inkMuted))
+            setPadding((4 * d).toInt(), 0, 0, 0)
+            visibility = if (link != null) View.VISIBLE else View.GONE
+        }
         val loc = android.widget.Switch(this).apply {
             text = getString(R.string.share_location); isChecked = prefs.getBoolean("shareLoc", false)
             textSize = 15f; typeface = resources.getFont(R.font.outfit_medium); setTextColor(getColor(R.color.ink))
@@ -775,13 +852,15 @@ class MainActivity : Activity() {
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
         }
         box.addView(label(getString(R.string.settings_sub))); box.addView(keyBox); box.addView(note)
+        box.addView(legacy); box.addView(secNote)
         box.addView(loc); box.addView(label(getString(R.string.peers_title))); box.addView(peersView)
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
             .setView(box)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                prefs.edit().putString("teamKey", keyBox.text.toString()).putBoolean("shareLoc", loc.isChecked).apply()
-                key = keyFrom(keyBox.text.toString())
+                prefs.edit().putString("teamKey", keyBox.text.toString()).putBoolean("shareLoc", loc.isChecked)
+                    .putBoolean("allowLegacy", legacy.isChecked).apply()
+                applyKey(keyBox.text.toString())
                 if (loc.isChecked && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
             }

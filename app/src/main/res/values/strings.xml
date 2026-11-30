@@ -51,7 +51,10 @@
     <string name="phrase_sent">sent as phrase · %1$d B</string>
     <string name="settings_title">Team &amp; sharing</string>
     <string name="team_key_hint">team key (leave empty = no encryption)</string>
-    <string name="team_key_note">Same key on every phone. Frames are AES-GCM encrypted (+28 B).</string>
+    <string name="team_key_note">Same key on every phone. Every frame is encrypted and authenticated (+21 B); anything unverified is dropped.</string>
+    <string name="allow_legacy">Also show phones without the key (marked unverified, never relayed or acknowledged)</string>
+    <string name="sec_dropped">%1$d unverified frames dropped · %2$d legacy shown</string>
+    <string name="unverified">unverified</string>
     <string name="share_location">Attach my location (+7 B)</string>
     <string name="peers_title">Peers on the link</string>
     <string name="no_peers_yet">none yet</string>
