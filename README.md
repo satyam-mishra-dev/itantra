@@ -29,6 +29,7 @@ Voice that travels as text. Push-to-talk speech is transcribed **on-device** in 
 | `p0/` | Python reference pipeline — `varnacode.py`, `frame.py` (v1 + AES-GCM v2 + prosody byte), `prosody.py`, `rollcall.py`, `afsk.py`, `cap_bridge.py`, evaluation harnesses (`eval_real.py`, `bench_compression.py`, `quantize_stt.py`), `RESULTS.md` with every measured number |
 | `app/` | Native Kotlin Android app — sherpa-onnx STT/TTS/VAD, NSD+TCP and Bluetooth RFCOMM transports, PTT UI, Evaluation Mode, `tools/convert_indicconformer.py` (community ONNX → sherpa-onnx, `--int8`), screenshots |
 | `firmware/lora-bridge/` | ESP32 + SX127x PlatformIO firmware — Bluetooth SPP ⇆ LoRa IN865 relay with duty-cycle guard; C frame parser parity-tested against `p0/frame.py` |
+| `THREAT_MODEL.md` | Team-key mode (#13): attacker model, what is and isn't protected, byte and airtime cost, key rotation, migration from open mode and old `VER_ENC` frames, LoRa bridge behaviour |
 
 ## Run it
 
