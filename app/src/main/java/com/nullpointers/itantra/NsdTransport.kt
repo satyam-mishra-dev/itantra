@@ -30,8 +30,8 @@ class NsdTransport(
     private val ctx: Context,
     private val onFrame: (ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
-    /** Shared with BtTransport: oversize frames (and, with rate limits, flood drops) are counted here. */
-    private val drops: DropCount = DropCount(),
+    /** Size cap + accept/frame rate limits, shared with BtTransport (drops counted in inbound.drops). */
+    private val inbound: Inbound = Inbound(),
 ) : Transport {
     companion object {
         const val FIXED_PORT = 47474
@@ -71,7 +71,11 @@ class NsdTransport(
         server = srv
         Thread {
             try {
-                while (!srv.isClosed) srv.accept().let { attach(it, it.inetAddress.hostAddress ?: "peer") }
+                while (!srv.isClosed) srv.accept().let { s ->
+                    // a connect flood must not turn into one thread per socket: over the limit = closed at once
+                    if (inbound.admitConnection(s.inetAddress, sockets.size)) attach(s, s.inetAddress.hostAddress ?: "peer")
+                    else try { s.close() } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
         }.start()
 
@@ -170,7 +174,7 @@ class NsdTransport(
         onStatus("connected to $label")
         Thread {
             try {
-                pumpFrames(DataInputStream(s.getInputStream()), onOversize = { drops.add(DropCount.OVERSIZE) }, onFrame = onFrame)
+                inbound.pump(DataInputStream(s.getInputStream()), s.inetAddress, onFrame)   // per host: its sockets share a bucket
             } catch (_: Exception) {
                 sockets.remove(s); labels.remove(s)
                 try { s.close() } catch (_: Exception) {}

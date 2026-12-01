@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     private var nodeId = 0L
     private lateinit var counter: SecCounter
     private lateinit var replay: ReplayWindow
-    private val bearerDrops = DropCount()           // below SEC: oversize frames (both bearers share it)
+    private val inbound = Inbound()                 // below SEC, shared by both bearers: frame size cap, accept + frame rate limits
     private lateinit var stats: TextView
     private var nSent = 0; private var bytesSent = 0L; private var voiceSec = 0.0   // the on-stage number: text bytes vs a voice call
     private val LINK = "iTantraLink"                // logcat tag: tx/rx/ack with epoch ms for latency measurement
@@ -172,8 +172,8 @@ class MainActivity : Activity() {
         })
         relay = RelayTransport(myId, onFrame = ::onFrameBytes, onUnverified = ::onUnverified)
         applyKey(prefs.getString("teamKey", "") ?: "")
-        nsd = NsdTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, bearerDrops)
-        bt = BtTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, bearerDrops)
+        nsd = NsdTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, inbound)
+        bt = BtTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, inbound)
         relay.attach(listOf(nsd, bt))
         transports = listOf(relay)
         transports.forEach { it.start() }
@@ -841,7 +841,7 @@ class MainActivity : Activity() {
         val drops = link?.drops()?.values?.sum() ?: 0
         val secNote = TextView(this).apply {
             text = (if (link != null) getString(R.string.sec_dropped, drops, link?.unverified ?: 0) + "\n" else "") +
-                getString(R.string.bearer_dropped, bearerDrops.total())
+                getString(R.string.bearer_dropped, inbound.drops.total())
             textSize = 12f; setTextColor(getColor(R.color.inkMuted))
             setPadding((4 * d).toInt(), 0, 0, 0)
         }
