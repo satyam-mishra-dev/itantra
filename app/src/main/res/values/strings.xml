@@ -50,11 +50,17 @@
     <string name="phrase_offer">send as phrase · 9 B → “%1$s”</string>
     <string name="phrase_sent">sent as phrase · %1$d B</string>
     <string name="settings_title">Team &amp; sharing</string>
-    <string name="team_key_hint">team key (leave empty = no encryption)</string>
+    <string name="team_key_hint">passphrase (leave empty = keep the current key)</string>
     <string name="team_key_note">Same key on every phone. Every frame is encrypted and authenticated (+21 B); anything unverified is dropped.</string>
     <string name="allow_legacy">Also show phones without the key (marked unverified, never relayed or acknowledged)</string>
     <string name="sec_dropped">%1$d unverified frames dropped · %2$d legacy shown</string>
     <string name="unverified">unverified</string>
+    <string name="key_none">No team key: open mode, frames are not encrypted.</string>
+    <string name="key_set">Team key set · key id %1$d</string>
+    <string name="key_unreadable">The team key stored on this phone can\'t be read (keystore reset?). Nothing is sent until you set or join a key again.</string>
+    <string name="key_not_saved">Could not store the team key on this phone. Nothing changed.</string>
+    <string name="remove_key">Remove team key</string>
+    <string name="remove_key_confirm">Remove the team key? This phone goes back to open mode: it sends unencrypted and can\'t hear the team.</string>
     <string name="bearer_dropped">%1$d frames dropped for size or rate</string>
     <string name="too_long">Not sent: %1$d B is over the %2$d B frame limit. Split the message.</string>
     <string name="share_location">Attach my location (+7 B)</string>

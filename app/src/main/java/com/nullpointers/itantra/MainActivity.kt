@@ -88,9 +88,12 @@ class MainActivity : Activity() {
     private val speakQueue = SpeakQueue()           // clause scheduler: ALERT preempts at a clause boundary, cut message resumes
     private val chipOf = HashMap<Any, TextView>()   // received msgId → chip, gets "first audio N ms"
     private var msgIds = 0
-    // Team key and location sharing (+7 B) live in prefs; the settings tile edits them. With a key every frame is
-    // sealed (Secure.kt, +21 B) and RelayTransport drops anything it cannot verify before ACK, relay, UI or audio.
+    // Location sharing (+7 B) lives in prefs; the team key lives wrapped by an AndroidKeyStore key (TeamKeys, no backup).
+    // The settings tile edits both. With a key every frame is sealed (Secure.kt, +21 B) and RelayTransport drops
+    // anything it cannot verify before ACK, relay, UI or audio.
     private lateinit var prefs: android.content.SharedPreferences
+    private lateinit var teamKeys: TeamKeys
+    @Volatile private var keyState = TeamKeys.State(null)
     @Volatile private var key: ByteArray? = null
     @Volatile private var link: SecureLink? = null
     private var nodeId = 0L
@@ -171,7 +174,10 @@ class MainActivity : Activity() {
             try { sec.put("hwm.$n" to h) } catch (e: java.io.IOException) { Log.w(LINK, "replay mark not saved", e) }
         })
         relay = RelayTransport(myId, onFrame = ::onFrameBytes, onUnverified = ::onUnverified)
-        applyKey(prefs.getString("teamKey", "") ?: "")
+        // Older builds kept the passphrase in plain prefs: wrap its key, read it back, then forget the passphrase.
+        teamKeys = TeamKeys(java.io.File(noBackupFilesDir, "teamkey.properties"), KeystoreWrap())
+        applyKeys(teamKeys.migrate(prefs.getString("teamKey", null), ::keyFrom) { prefs.edit().remove("teamKey").commit() })
+        if (keyState.unreadable) Toast.makeText(this, R.string.key_unreadable, Toast.LENGTH_LONG).show()
         nsd = NsdTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, inbound)
         bt = BtTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, inbound)
         relay.attach(listOf(nsd, bt))
@@ -386,6 +392,7 @@ class MainActivity : Activity() {
 
     /** Sealed when a team key is set. Retransmits pass through here too, so each one gets a fresh counter (never a replay). */
     private fun tx(f: ByteArray): Int {
+        if (keyState.unreadable) return 0                    // a key is stored but can't be opened: fail closed, never plain
         val out = try { link?.seal(f) ?: f } catch (e: Exception) {
             Log.w(LINK, "not sent: counter could not be reserved", e); return 0   // never unsealed, never a reused counter
         }
@@ -763,10 +770,37 @@ class MainActivity : Activity() {
         if (pass.isBlank()) null else java.security.MessageDigest.getInstance("SHA-256").digest(pass.trim().toByteArray()).copyOf(16)
 
     /** Team key on: seal everything we send, verify everything we hear. Same counter + replay state across key changes. */
-    private fun applyKey(pass: String) {
-        key = keyFrom(pass)
-        link = key?.let { SecureLink(it, nodeId, counter, replay, allowLegacy = prefs.getBoolean("allowLegacy", false)) }
+    private fun applyKeys(st: TeamKeys.State) {
+        keyState = st
+        val k = st.current
+        key = k?.bytes
+        link = when {
+            k != null -> SecureLink(k.bytes, nodeId, counter, replay, allowLegacy = prefs.getBoolean("allowLegacy", false), kid = k.kid)
+            // stored but unreadable: a throwaway key verifies nothing, so everything heard is dropped; tx() sends nothing
+            st.unreadable -> SecureLink(ByteArray(TeamKeys.SIZE).also { java.security.SecureRandom().nextBytes(it) }, nodeId, counter, replay)
+            else -> null
+        }
         relay.link = link
+    }
+
+    /** Store (or with null, remove) the team key, then switch to what the store reads back. A failed store changes nothing. */
+    private fun storeKey(k: TeamKeys.Key?): Boolean {
+        try { if (k == null) teamKeys.clear() else teamKeys.set(k) } catch (e: Exception) {
+            Log.w(LINK, "team key not stored", e)
+            Toast.makeText(this, R.string.key_not_saved, Toast.LENGTH_LONG).show()
+            return false
+        }
+        applyKeys(teamKeys.load())
+        return true
+    }
+
+    private fun keyLine(): String {
+        val k = keyState.current
+        return when {
+            keyState.unreadable -> getString(R.string.key_unreadable)
+            k == null -> getString(R.string.key_none)
+            else -> getString(R.string.key_set, k.kid)
+        }
     }
 
     private fun lastFix(): android.location.Location? {
@@ -823,8 +857,12 @@ class MainActivity : Activity() {
             typeface = resources.getFont(R.font.outfit_semibold); setTextColor(getColor(R.color.label))
             setPadding(0, (18 * d).toInt(), 0, (6 * d).toInt())
         } }
+        val keyInfo = TextView(this).apply {
+            text = keyLine(); textSize = 14f; typeface = resources.getFont(R.font.outfit_medium); setTextColor(getColor(R.color.ink))
+            setPadding((4 * d).toInt(), 0, 0, (8 * d).toInt())
+        }
         val keyBox = EditText(this).apply {
-            hint = getString(R.string.team_key_hint); setText(prefs.getString("teamKey", ""))
+            hint = getString(R.string.team_key_hint)
             textSize = 16f; typeface = resources.getFont(R.font.outfit_medium)
             setBackgroundResource(R.drawable.input_bg); setHintTextColor(getColor(R.color.label))
             setPadding((16 * d).toInt(), (13 * d).toInt(), (16 * d).toInt(), (13 * d).toInt())
@@ -858,21 +896,32 @@ class MainActivity : Activity() {
             setBackgroundResource(R.drawable.chip_bg)
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
         }
-        box.addView(label(getString(R.string.settings_sub))); box.addView(keyBox); box.addView(note)
-        box.addView(legacy); box.addView(secNote)
+        val remove = TextView(this).apply {
+            text = getString(R.string.remove_key); textSize = 13f; setTextColor(getColor(R.color.hero))
+            setPadding((4 * d).toInt(), (6 * d).toInt(), 0, (2 * d).toInt())
+            visibility = if (keyState.current != null || keyState.unreadable) View.VISIBLE else View.GONE
+        }
+        box.addView(label(getString(R.string.settings_sub))); box.addView(keyInfo); box.addView(keyBox); box.addView(note)
+        box.addView(remove); box.addView(legacy); box.addView(secNote)
         box.addView(loc); box.addView(label(getString(R.string.peers_title))); box.addView(peersView)
-        android.app.AlertDialog.Builder(this)
+        val dlg = android.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
             .setView(box)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                prefs.edit().putString("teamKey", keyBox.text.toString()).putBoolean("shareLoc", loc.isChecked)
-                    .putBoolean("allowLegacy", legacy.isChecked).apply()
-                applyKey(keyBox.text.toString())
+                prefs.edit().putBoolean("shareLoc", loc.isChecked).putBoolean("allowLegacy", legacy.isChecked).apply()
+                // a passphrase gives kid 0, like every older build; empty = keep the current key
+                val pass = keyBox.text.toString()
+                if (pass.isBlank() || !storeKey(TeamKeys.Key(0, keyFrom(pass)!!))) applyKeys(keyState)
                 if (loc.isChecked && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+        remove.setOnClickListener {
+            android.app.AlertDialog.Builder(this).setMessage(R.string.remove_key_confirm)
+                .setPositiveButton(R.string.remove_key) { _, _ -> if (storeKey(null)) dlg.dismiss() }
+                .setNegativeButton(android.R.string.cancel, null).show()
+        }
     }
 
     /** A lone chip row (no bubble) under the last message — used for the phrase-snap offer. */

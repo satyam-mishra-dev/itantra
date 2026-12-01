@@ -226,10 +226,14 @@ class SecStore(private val file: File) {
     }
 
     @Synchronized fun get(k: String): Long? = p.getProperty(k)?.toLongOrNull()
+    @Synchronized fun text(k: String): String? = p.getProperty(k)
 
+    fun put(vararg kv: Pair<String, Long>) = write(kv.associate { (k, v) -> k to v.toString() })
+
+    /** Sets every key of [kv] (null = remove it) in one atomic write. */
     @Synchronized
-    fun put(vararg kv: Pair<String, Long>) {
-        for ((k, v) in kv) p.setProperty(k, v.toString())
+    fun write(kv: Map<String, String?>) {
+        for ((k, v) in kv) if (v == null) p.remove(k) else p.setProperty(k, v)
         val tmp = File(file.path + ".tmp")
         FileOutputStream(tmp).use { p.store(it, null); it.fd.sync() }
         if (!tmp.renameTo(file)) throw IOException("could not replace $file")
