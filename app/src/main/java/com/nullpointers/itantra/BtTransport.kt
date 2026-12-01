@@ -21,6 +21,7 @@ class BtTransport(
     private val ctx: Context,
     private val onFrame: (ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
+    private val drops: DropCount = DropCount(),
 ) : Transport {
     private val uuid: UUID = UUID.fromString("6a746e74-7261-4001-8000-00805f9b34fb") // "itantra" v1
     private val sockets = CopyOnWriteArrayList<BluetoothSocket>()
@@ -67,7 +68,7 @@ class BtTransport(
         onStatus("BT connected: " + (try { s.remoteDevice.name } catch (_: SecurityException) { null } ?: s.remoteDevice.address))
         Thread {
             try {
-                pumpFrames(DataInputStream(s.inputStream), onFrame)
+                pumpFrames(DataInputStream(s.inputStream), onOversize = { drops.add(DropCount.OVERSIZE) }, onFrame = onFrame)
             } catch (_: Exception) {
                 sockets.remove(s)
                 onStatus("BT peer disconnected")

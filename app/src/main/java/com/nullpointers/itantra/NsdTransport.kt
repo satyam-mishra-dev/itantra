@@ -30,6 +30,8 @@ class NsdTransport(
     private val ctx: Context,
     private val onFrame: (ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
+    /** Shared with BtTransport: oversize frames (and, with rate limits, flood drops) are counted here. */
+    private val drops: DropCount = DropCount(),
 ) : Transport {
     companion object {
         const val FIXED_PORT = 47474
@@ -168,7 +170,7 @@ class NsdTransport(
         onStatus("connected to $label")
         Thread {
             try {
-                pumpFrames(DataInputStream(s.getInputStream()), onFrame)
+                pumpFrames(DataInputStream(s.getInputStream()), onOversize = { drops.add(DropCount.OVERSIZE) }, onFrame = onFrame)
             } catch (_: Exception) {
                 sockets.remove(s); labels.remove(s)
                 try { s.close() } catch (_: Exception) {}

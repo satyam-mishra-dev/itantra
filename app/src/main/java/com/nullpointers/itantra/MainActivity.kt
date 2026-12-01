@@ -96,6 +96,7 @@ class MainActivity : Activity() {
     private var nodeId = 0L
     private lateinit var counter: SecCounter
     private lateinit var replay: ReplayWindow
+    private val bearerDrops = DropCount()           // below SEC: oversize frames (both bearers share it)
     private lateinit var stats: TextView
     private var nSent = 0; private var bytesSent = 0L; private var voiceSec = 0.0   // the on-stage number: text bytes vs a voice call
     private val LINK = "iTantraLink"                // logcat tag: tx/rx/ack with epoch ms for latency measurement
@@ -171,8 +172,8 @@ class MainActivity : Activity() {
         })
         relay = RelayTransport(myId, onFrame = ::onFrameBytes, onUnverified = ::onUnverified)
         applyKey(prefs.getString("teamKey", "") ?: "")
-        nsd = NsdTransport(this, relay::onReceive) { s -> runOnUiThread { setStatus(s) } }
-        bt = BtTransport(this, relay::onReceive) { s -> runOnUiThread { setStatus(s) } }
+        nsd = NsdTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, bearerDrops)
+        bt = BtTransport(this, relay::onReceive, { s -> runOnUiThread { setStatus(s) } }, bearerDrops)
         relay.attach(listOf(nsd, bt))
         transports = listOf(relay)
         transports.forEach { it.start() }
@@ -409,6 +410,11 @@ class MainActivity : Activity() {
         setAlert(false) // one-shot: never let the next casual message inherit max-volume
         val s = sender.nextSeq()   // skips seqs still in flight, so a wrap never clobbers a queued frame
         val frame = Frame.pack(vc, text, l, prio, s, prosody = prosody, location = myLocation())   // tx() seals it
+        if (wire(frame.size) + RELAY_ENV > MAX_FRAME) {   // every receiver would skip it, and the sender would retry forever
+            if (input.text.isEmpty()) input.setText(text)    // typed text was already cleared: hand it back to split
+            Toast.makeText(this, getString(R.string.too_long, wire(frame.size) + RELAY_ENV, MAX_FRAME), Toast.LENGTH_LONG).show()
+            return
+        }
         val best = pb.match(text, l).firstOrNull()   // phrase snap is offered, never auto-sent
         countSentence(wire(frame.size), if (audioSec > 0.05) audioSec else text.length / 12.0)
         Thread {
@@ -834,9 +840,10 @@ class MainActivity : Activity() {
         }
         val drops = link?.drops()?.values?.sum() ?: 0
         val secNote = TextView(this).apply {
-            text = getString(R.string.sec_dropped, drops, link?.unverified ?: 0); textSize = 12f; setTextColor(getColor(R.color.inkMuted))
+            text = (if (link != null) getString(R.string.sec_dropped, drops, link?.unverified ?: 0) + "\n" else "") +
+                getString(R.string.bearer_dropped, bearerDrops.total())
+            textSize = 12f; setTextColor(getColor(R.color.inkMuted))
             setPadding((4 * d).toInt(), 0, 0, 0)
-            visibility = if (link != null) View.VISIBLE else View.GONE
         }
         val loc = android.widget.Switch(this).apply {
             text = getString(R.string.share_location); isChecked = prefs.getBoolean("shareLoc", false)
@@ -890,6 +897,7 @@ class MainActivity : Activity() {
     companion object {
         private const val SILENCE_RMS = 0.004
         private const val SENT = 0; private const val RECV = 1; private const val ALERTK = 2
+        private const val RELAY_ENV = 9   // RelayTransport wraps every frame we send: origin(2) + ttl|hops + its own header/CRC
         val LANG_NAMES = listOf(
             "English", "हिन्दी", "বাংলা", "தமிழ்", "తెలుగు",
             "ગુજરાતી", "मराठी", "ಕನ್ನಡ", "മലയാളം", "ଓଡ଼ିଆ"

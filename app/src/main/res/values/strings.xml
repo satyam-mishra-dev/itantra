@@ -55,6 +55,8 @@
     <string name="allow_legacy">Also show phones without the key (marked unverified, never relayed or acknowledged)</string>
     <string name="sec_dropped">%1$d unverified frames dropped · %2$d legacy shown</string>
     <string name="unverified">unverified</string>
+    <string name="bearer_dropped">%1$d frames dropped for size or rate</string>
+    <string name="too_long">Not sent: %1$d B is over the %2$d B frame limit. Split the message.</string>
     <string name="share_location">Attach my location (+7 B)</string>
     <string name="peers_title">Peers on the link</string>
     <string name="no_peers_yet">none yet</string>
