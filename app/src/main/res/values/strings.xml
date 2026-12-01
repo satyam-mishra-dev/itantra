@@ -59,6 +59,8 @@
     <string name="key_set">Team key set · key id %1$d</string>
     <string name="key_unreadable">The team key stored on this phone can\'t be read (keystore reset?). Nothing is sent until you set or join a key again.</string>
     <string name="key_not_saved">Could not store the team key on this phone. Nothing changed.</string>
+    <string name="key_prev">Old key %1$d still accepted until %2$s (phones that haven\'t joined the new key yet)</string>
+    <string name="drop_old_key">Stop accepting the old key now</string>
     <string name="remove_key">Remove team key</string>
     <string name="remove_key_confirm">Remove the team key? This phone goes back to open mode: it sends unencrypted and can\'t hear the team.</string>
     <string name="bearer_dropped">%1$d frames dropped for size or rate</string>

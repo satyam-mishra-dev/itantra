@@ -775,7 +775,8 @@ class MainActivity : Activity() {
         val k = st.current
         key = k?.bytes
         link = when {
-            k != null -> SecureLink(k.bytes, nodeId, counter, replay, allowLegacy = prefs.getBoolean("allowLegacy", false), kid = k.kid)
+            k != null -> SecureLink(k.bytes, nodeId, counter, replay, allowLegacy = prefs.getBoolean("allowLegacy", false), kid = k.kid,
+                previous = st.previous?.let { it.bytes to it.kid }, previousUntil = st.previousUntil)   // rotation grace window
             // stored but unreadable: a throwaway key verifies nothing, so everything heard is dropped; tx() sends nothing
             st.unreadable -> SecureLink(ByteArray(TeamKeys.SIZE).also { java.security.SecureRandom().nextBytes(it) }, nodeId, counter, replay)
             else -> null
@@ -799,7 +800,10 @@ class MainActivity : Activity() {
         return when {
             keyState.unreadable -> getString(R.string.key_unreadable)
             k == null -> getString(R.string.key_none)
-            else -> getString(R.string.key_set, k.kid)
+            else -> getString(R.string.key_set, k.kid) + (keyState.previous?.let {
+                "\n" + getString(R.string.key_prev, it.kid, java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(keyState.previousUntil)))
+            } ?: "")
         }
     }
 
@@ -902,7 +906,16 @@ class MainActivity : Activity() {
             visibility = if (keyState.current != null || keyState.unreadable) View.VISIBLE else View.GONE
         }
         box.addView(label(getString(R.string.settings_sub))); box.addView(keyInfo); box.addView(keyBox); box.addView(note)
-        box.addView(remove); box.addView(legacy); box.addView(secNote)
+        val dropOld = TextView(this).apply {
+            text = getString(R.string.drop_old_key); textSize = 13f; setTextColor(getColor(R.color.hero))
+            setPadding((4 * d).toInt(), (6 * d).toInt(), 0, (2 * d).toInt())
+            visibility = if (keyState.previous != null) View.VISIBLE else View.GONE
+            setOnClickListener {
+                try { teamKeys.dropPrevious(); applyKeys(teamKeys.load()) } catch (e: Exception) { Log.w(LINK, "old key not dropped", e) }
+                keyInfo.text = keyLine(); visibility = if (keyState.previous != null) View.VISIBLE else View.GONE
+            }
+        }
+        box.addView(dropOld); box.addView(remove); box.addView(legacy); box.addView(secNote)
         box.addView(loc); box.addView(label(getString(R.string.peers_title))); box.addView(peersView)
         val dlg = android.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)

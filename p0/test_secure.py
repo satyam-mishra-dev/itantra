@@ -146,6 +146,21 @@ def test_keys():
     ok(raises(lambda: s.seal(keys, 1, 1, pb.pack(2)[:-1] + b'\x00')), 'inner with a bad CRC is refused')
 
 
+def test_kid_vector():
+    v = s.vectors()
+    key, x = bytes.fromhex(v['team_key']), v['seal_kid']
+    inner, sec = bytes.fromhex(x['inner']), bytes.fromhex(x['sec'])
+    k = s.Keys(key, kid=x['kid'])
+    ok(s.seal(k, x['node'], x['ctr'], inner) == sec, 'kid 5: deterministic')
+    ok(sec[4] == (s.SV << 4) | 5, 'kid rides in the low nibble of byte 4')
+    ok(s.unseal(k, sec) == (inner, x['node'], x['ctr']), 'kid 5 keys open a kid 5 frame')
+    ok(raises(lambda: s.unseal(s.Keys(key), sec), s.UNKNOWN), 'kid 0 keys refuse it before any crypto')
+    b = bytearray(sec)
+    b[4] = (s.SV << 4) | 0
+    ok(raises(lambda: s.unseal(s.Keys(key), s._fix_crc(b)), s.FORGED), 'relabelled to kid 0: the tag catches it')
+    ok(s.Link(key, 1, kid=5).admit(sec) is not None, 'a link on kid 5 admits it')
+
+
 # ---------------------------------------------------------------- counter + replay window
 
 def test_counter_block_reservation():

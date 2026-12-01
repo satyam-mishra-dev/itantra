@@ -10,7 +10,8 @@ Wire format (lang=13 marks it, like 14 = relay envelope and 15 = phrase):
                                            ReliableSender and the relay can read them keyless)
     byte 1     : inner seq
     bytes 2-3  : payload length
-    byte 4     : sv:4 | kid:4             format version 1, team key id (0 until rotation exists)
+    byte 4     : sv:4 | kid:4             format version 1, team key id (0 for a passphrase key; a
+                                          new random key takes the next one, see Secure.kt)
     bytes 5-8  : node id (u32)            the sender; a relay envelope's origin must equal
                                           its low 16 bits
     bytes 9-12 : counter (u32)            per sender, never reused (persisted in blocks)
@@ -285,6 +286,10 @@ def vectors():
         s = seal(keys, node, 1000 + i, inner)
         out['seal'].append({'name': name, 'node': node, 'ctr': 1000 + i, 'inner': inner.hex(), 'sec': s.hex(),
                             'env': relay.wrap(s, node & 0xFFFF, 3, 0).hex()})
+    # key rotation: a new team key gets the next kid (low nibble of byte 4, inside the AAD); derivation is unchanged
+    k5 = Keys(team_key, kid=5)
+    out['seal_kid'] = {'kid': 5, 'node': node, 'ctr': 2000, 'inner': inners['phrase'].hex(),
+                       'sec': seal(k5, node, 2000, inners['phrase']).hex()}
     good = seal(keys, node, 77, inners['phrase'])
 
     def rej(name, b, reason, env=None):

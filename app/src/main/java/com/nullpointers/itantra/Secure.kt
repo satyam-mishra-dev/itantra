@@ -175,6 +175,10 @@ class ReplayWindow(
  * One phone with a team key: [seal] everything it sends, [admit] everything it receives (RelayTransport does,
  * before dedup, relay or delivery). admit → null = dropped and counted in [drops]. Rx.unverified is only ever
  * true for a non-SEC frame let in by [allowLegacy]: show it marked, never ACK, relay or ALERT it.
+ *
+ * Key rotation: [seal] always uses the current key and kid. [previous] (the key this phone used before, another kid)
+ * is still accepted on receive until [previousUntil] on [now]'s clock, so phones that haven't joined the new key yet
+ * are heard; after that its frames drop as "unknown". Counters and the replay window are per node id, not per key.
  */
 class SecureLink(
     teamKey: ByteArray,
@@ -183,8 +187,12 @@ class SecureLink(
     private val replay: ReplayWindow = ReplayWindow(),
     @Volatile var allowLegacy: Boolean = false,
     kid: Int = 0,
+    previous: Pair<ByteArray, Int>? = null,
+    private val previousUntil: Long = 0L,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     val keys = Secure.Keys(teamKey, kid)
+    private val previous = previous?.let { (k, id) -> require(id != kid) { "previous key needs its own kid" }; Secure.Keys(k, id) }
     private val dropCount = HashMap<String, Int>()
     @Volatile var unverified = 0; private set
 
@@ -203,7 +211,9 @@ class SecureLink(
             synchronized(dropCount) { unverified++ }
             return Rx(b, null, true)
         }
-        val o = try { Secure.unseal(keys, b) } catch (e: Secure.Reject) { return drop(e.reason) }
+        // byte 4 picks the key; it is in the AAD, so a relabelled kid fails the tag of the key it points at
+        val prev = previous?.takeIf { (b[4].toInt() and 0xF) == it.kid && now() < previousUntil }
+        val o = try { Secure.unseal(prev ?: keys, b) } catch (e: Secure.Reject) { return drop(e.reason) }
         if (o.node == node) return drop(Secure.SELF)        // our own frame reflected back at us
         if (env != null) {
             val origin = ((env[4].toInt() and 0xFF) shl 8) or (env[5].toInt() and 0xFF)

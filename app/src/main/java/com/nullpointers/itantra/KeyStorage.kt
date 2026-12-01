@@ -64,15 +64,24 @@ class KeystoreWrap(private val alias: String = ALIAS) : KeyWrap {
  * The team key at rest (#13): its own key=value file in noBackupFilesDir, next to sec.properties, so Auto Backup and
  * device transfer never carry it. Key bytes only reach the disk wrapped by [wrap]; the blob's AAD names its kid, so an
  * edited kid in the file makes the key unreadable instead of reusing it under another id.
+ *
+ * Rotation: storing a key with another kid keeps the old one as [State.previous] for [grace] ms (SecureLink still
+ * accepts it on receive, never sends with it). After that [load] deletes it from the file. A new key with the same
+ * kid replaces the current one outright: two keys can't share a kid on the wire.
  */
-class TeamKeys(file: File, private val wrap: KeyWrap) {
+class TeamKeys(
+    file: File,
+    private val wrap: KeyWrap,
+    private val now: () -> Long = System::currentTimeMillis,
+    val grace: Long = GRACE_MS,
+) {
     class Key(val kid: Int, val bytes: ByteArray) {
         init { require(kid in 0..15) { "bad key id" }; require(bytes.size == SIZE) { "team key must be $SIZE bytes" } }
         fun same(o: Key?) = o != null && o.kid == kid && o.bytes.contentEquals(bytes)
     }
 
     /** [unreadable] = a key is stored but this phone can't open it: the app must fail closed, never drop to open mode. */
-    class State(val current: Key?, val unreadable: Boolean = false)
+    class State(val current: Key?, val unreadable: Boolean = false, val previous: Key? = null, val previousUntil: Long = 0L)
 
     private val store = SecStore(file)
 
@@ -85,15 +94,45 @@ class TeamKeys(file: File, private val wrap: KeyWrap) {
         return Key(kid, wrap.unwrap(Base64.getDecoder().decode(blob), aad(kid)))
     }
 
-    fun load(): State = try { State(read(CUR)) } catch (e: Exception) { State(null, unreadable = true) }
+    private fun slot(name: String, k: Key?) =
+        mapOf("$name.kid" to k?.kid?.toString(), "$name.key" to k?.let { b64(wrap.wrap(it.bytes, aad(it.kid))) })
 
-    /** Wraps and stores [k], then reads it back: a key that can't be read back is never reported as saved. */
+    fun load(): State {
+        val cur = try { read(CUR) } catch (e: Exception) { return State(null, unreadable = true) }
+        val until = store.get(UNTIL) ?: 0L
+        val prev = try { read(PREV) } catch (e: Exception) { null }   // an unreadable old key is just gone
+        if (prev == null || cur == null || now() >= until || prev.kid == cur.kid) {
+            if (store.text("$PREV.key") != null) try { dropPrevious() } catch (e: Exception) { }
+            return State(cur)
+        }
+        return State(cur, previous = prev, previousUntil = until)
+    }
+
+    /**
+     * Wraps and stores [k], then reads it back: a key that can't be read back is never reported as saved. The key it
+     * replaces stays accepted for [grace] if its kid differs. Storing the current key again changes nothing.
+     */
     fun set(k: Key) {
-        store.write(mapOf("$CUR.kid" to k.kid.toString(), "$CUR.key" to b64(wrap.wrap(k.bytes, aad(k.kid)))))
+        val st = load()
+        val cur = st.current
+        if (k.same(cur)) return
+        // same kid: replaced outright, an older key still in its window stays (load() keeps kids apart)
+        val keep = if (cur != null && cur.kid != k.kid) slot(PREV, cur) + (UNTIL to (now() + grace).toString()) else emptyMap()
+        store.write(slot(CUR, k) + keep)
         if (!k.same(load().current)) throw GeneralSecurityException("team key did not read back")
     }
 
-    fun clear() = store.write(mapOf("$CUR.kid" to null, "$CUR.key" to null))
+    /** Stop accepting the old key now (a phone that had it was lost, or everyone has moved). */
+    fun dropPrevious() = store.write(slot(PREV, null) + (UNTIL to null))
+
+    fun clear() = store.write(slot(CUR, null) + slot(PREV, null) + (UNTIL to null))
+
+    /** kid for a brand-new key: the one after the current kid, skipping the kid still in its grace window. */
+    fun nextKid(st: State = load()): Int {
+        val c = st.current?.kid ?: return 1                 // 0 stays what a passphrase gives
+        val n = (c + 1) and 0xF
+        return if (n == st.previous?.kid) (n + 1) and 0xF else n
+    }
 
     /**
      * One-time move of the passphrase that older builds kept in plain SharedPreferences ([legacyPass]). The derived key
@@ -112,6 +151,10 @@ class TeamKeys(file: File, private val wrap: KeyWrap) {
 
     companion object {
         const val SIZE = 16
+        /** How long the old key is still heard after a rotation: a day of meeting the team to re-pair. */
+        const val GRACE_MS = 24 * 3600 * 1000L
         private const val CUR = "cur"
+        private const val PREV = "prev"
+        private const val UNTIL = "prev.until"
     }
 }
