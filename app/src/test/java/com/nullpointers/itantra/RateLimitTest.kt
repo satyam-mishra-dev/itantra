@@ -68,6 +68,17 @@ class RateLimitTest {
         assertTrue("let $let", let <= Inbound.CONNS_ALL.burst)
     }
 
+    @Test fun spoofedBeaconFloodCannotStartADialPerAddress() {
+        val inb = Inbound(now = now)
+        for (h in 1..12) assertTrue(inb.dials.allow("10.0.0.$h"))               // start-up: a dozen new peers at once
+        repeat(12) { clock += 5_000; assertTrue(inb.dials.allow("10.0.0.99")) } // one unreachable peer, a minute of retries
+        assertEquals(emptyMap<String, Int>(), inb.drops.snapshot())
+        clock += 10_000
+        val started = (1..10_000).count { inb.dials.allow("192.168.${it / 256}.${it % 256}") }   // fake source addresses
+        assertEquals(Inbound.DIALS_ALL.burst, started)
+        assertEquals(10_000 - started, inb.drops.snapshot()["dials/all"])
+    }
+
     @Test fun pumpAppliesSizeCapAndFrameGateWithOneCounter() {
         val inb = Inbound(now = now)
         val f = ReliableCtrl.make(1, ReliableCtrl.ACK_BYTE)

@@ -60,10 +60,14 @@ fun monoMs(): Long = System.nanoTime() / 1_000_000
  * Connections: NSD resolve and the UDP beacon may each dial once per host, and a peer that restarts dials again, so 6 at
  * once and one every 2 s per host (32 at once, 4/s for everyone) is above anything the app itself does.
  * [MAX_SOCKETS] caps open sockets per bearer.
+ * Dials: a UDP beacon makes NsdTransport dial its sender, and the source address of a UDP packet is easy to fake on a
+ * LAN, so a beacon flood could start one connecting thread per fake address. Only beacons that would really dial are
+ * charged; a reachable peer dials once, an unreachable one about every 5 s (connect timeout).
  */
 class Inbound(val drops: DropCount = DropCount(), now: () -> Long = ::monoMs) {
     val frames = RateGate("frames", FRAMES_PEER, FRAMES_ALL, drops, now)
     val conns = RateGate("conns", CONNS_PEER, CONNS_ALL, drops, now)
+    val dials = RateGate("dials", DIALS_PEER, DIALS_ALL, drops, now)
 
     /** [pumpFrames] with the size cap and the frame gate: what each bearer runs per socket. Throws on disconnect. */
     fun pump(din: java.io.DataInputStream, peer: Any, onFrame: (ByteArray) -> Unit): Nothing =
@@ -80,6 +84,8 @@ class Inbound(val drops: DropCount = DropCount(), now: () -> Long = ::monoMs) {
         val FRAMES_ALL = RateGate.Limit(perSec = 200.0, burst = 600)
         val CONNS_PEER = RateGate.Limit(perSec = 0.5, burst = 6)
         val CONNS_ALL = RateGate.Limit(perSec = 4.0, burst = 32)
+        val DIALS_PEER = RateGate.Limit(perSec = 0.5, burst = 3)
+        val DIALS_ALL = RateGate.Limit(perSec = 2.0, burst = 16)
         const val MAX_SOCKETS = 32
         const val SOCKETS = "conns/max"
     }

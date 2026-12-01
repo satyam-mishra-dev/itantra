@@ -136,7 +136,9 @@ class NsdTransport(
                     val p = DatagramPacket(buf, buf.size)
                     ds.receive(p)
                     val parts = String(p.data, 0, p.length).split(' ')
-                    if (parts.size == 3 && parts[0] == "ITANTRA" && parts[1] != myName)
+                    // charged only when it would dial: steady beacons from connected peers cost nothing
+                    if (parts.size == 3 && parts[0] == "ITANTRA" && parts[1] != myName &&
+                        !connectedTo(p.address) && p.address !in dialing && inbound.dials.allow(p.address))
                         dial(p.address, parts[2].toIntOrNull() ?: FIXED_PORT, parts[1])
                 } catch (_: Exception) { }
             }

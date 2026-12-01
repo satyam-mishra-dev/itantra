@@ -74,7 +74,7 @@
     <string name="pair_joined">Joined team key %1$d · %2$s</string>
     <string name="pair_bad">Not a pairing code: %1$s</string>
     <string name="remove_key_confirm">Remove the team key? This phone goes back to open mode: it sends unencrypted and can\'t hear the team.</string>
-    <string name="bearer_dropped">%1$d frames dropped for size or rate</string>
+    <string name="bearer_dropped">%1$d frames or connections dropped by the size cap or rate limits</string>
     <string name="too_long">Not sent: %1$d B is over the %2$d B frame limit. Split the message.</string>
     <string name="share_location">Attach my location (+7 B)</string>
     <string name="peers_title">Peers on the link</string>
