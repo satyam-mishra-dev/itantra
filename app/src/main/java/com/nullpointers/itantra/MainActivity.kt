@@ -800,7 +800,7 @@ class MainActivity : Activity() {
         return when {
             keyState.unreadable -> getString(R.string.key_unreadable)
             k == null -> getString(R.string.key_none)
-            else -> getString(R.string.key_set, k.kid) + (keyState.previous?.let {
+            else -> getString(R.string.key_set, k.kid, Pairing.fingerprint(k.bytes)) + (keyState.previous?.let {
                 "\n" + getString(R.string.key_prev, it.kid, java.text.DateFormat.getDateTimeInstance(
                     java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(keyState.previousUntil)))
             } ?: "")
@@ -867,6 +867,7 @@ class MainActivity : Activity() {
         }
         val keyBox = EditText(this).apply {
             hint = getString(R.string.team_key_hint)
+            inputType = SECRET_INPUT                     // keyboards must not learn the passphrase
             textSize = 16f; typeface = resources.getFont(R.font.outfit_medium)
             setBackgroundResource(R.drawable.input_bg); setHintTextColor(getColor(R.color.label))
             setPadding((16 * d).toInt(), (13 * d).toInt(), (16 * d).toInt(), (13 * d).toInt())
@@ -903,18 +904,47 @@ class MainActivity : Activity() {
         val remove = TextView(this).apply {
             text = getString(R.string.remove_key); textSize = 13f; setTextColor(getColor(R.color.hero))
             setPadding((4 * d).toInt(), (6 * d).toInt(), 0, (2 * d).toInt())
-            visibility = if (keyState.current != null || keyState.unreadable) View.VISIBLE else View.GONE
         }
-        box.addView(label(getString(R.string.settings_sub))); box.addView(keyInfo); box.addView(keyBox); box.addView(note)
         val dropOld = TextView(this).apply {
             text = getString(R.string.drop_old_key); textSize = 13f; setTextColor(getColor(R.color.hero))
             setPadding((4 * d).toInt(), (6 * d).toInt(), 0, (2 * d).toInt())
-            visibility = if (keyState.previous != null) View.VISIBLE else View.GONE
-            setOnClickListener {
-                try { teamKeys.dropPrevious(); applyKeys(teamKeys.load()) } catch (e: Exception) { Log.w(LINK, "old key not dropped", e) }
-                keyInfo.text = keyLine(); visibility = if (keyState.previous != null) View.VISIBLE else View.GONE
-            }
         }
+        // pairing (#13): a random key shown as a QR, joined by pasting the pairing string
+        val pill = { s: String -> TextView(this).apply {
+            text = s; textSize = 13f; typeface = resources.getFont(R.font.outfit_medium); setTextColor(getColor(R.color.ink))
+            setBackgroundResource(R.drawable.chip_bg)
+            setPadding((12 * d).toInt(), (7 * d).toInt(), (12 * d).toInt(), (7 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { rightMargin = (8 * d).toInt() }
+        } }
+        val showQr = pill(getString(R.string.pair_show)); val newKey = pill(getString(R.string.pair_new)); val join = pill(getString(R.string.pair_join))
+        val pairRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, (10 * d).toInt())
+            addView(showQr); addView(newKey); addView(join)
+        }
+        fun refresh() {
+            keyInfo.text = keyLine()
+            showQr.visibility = if (keyState.current != null) View.VISIBLE else View.GONE
+            remove.visibility = if (keyState.current != null || keyState.unreadable) View.VISIBLE else View.GONE
+            dropOld.visibility = if (keyState.previous != null) View.VISIBLE else View.GONE
+        }
+        refresh()
+        dropOld.setOnClickListener {
+            try { teamKeys.dropPrevious(); applyKeys(teamKeys.load()) } catch (e: Exception) { Log.w(LINK, "old key not dropped", e) }
+            refresh()
+        }
+        showQr.setOnClickListener { keyState.current?.let { showPairing(it) } }
+        newKey.setOnClickListener {
+            val kid = teamKeys.nextKid(keyState)
+            android.app.AlertDialog.Builder(this).setMessage(getString(R.string.pair_new_confirm, kid))
+                .setPositiveButton(R.string.pair_new) { _, _ ->
+                    val k = TeamKeys.Key(kid, Pairing.newKey())
+                    if (storeKey(k)) { refresh(); showPairing(k) }
+                }
+                .setNegativeButton(android.R.string.cancel, null).show()
+        }
+        join.setOnClickListener { joinTeam { refresh() } }
+        box.addView(label(getString(R.string.settings_sub))); box.addView(keyInfo); box.addView(pairRow); box.addView(keyBox); box.addView(note)
         box.addView(dropOld); box.addView(remove); box.addView(legacy); box.addView(secNote)
         box.addView(loc); box.addView(label(getString(R.string.peers_title))); box.addView(peersView)
         val dlg = android.app.AlertDialog.Builder(this)
@@ -935,6 +965,65 @@ class MainActivity : Activity() {
                 .setPositiveButton(R.string.remove_key) { _, _ -> if (storeKey(null)) dlg.dismiss() }
                 .setNegativeButton(android.R.string.cancel, null).show()
         }
+    }
+
+    /**
+     * The pairing QR for [k], plus the same string as text for a camera app without a QR reader. FLAG_SECURE keeps it
+     * out of screenshots, screen recordings and the recent-apps thumbnail.
+     */
+    private fun showPairing(k: TeamKeys.Key) {
+        val d = resources.displayMetrics.density
+        val code = Pairing.encode(k)
+        val rows = Pairing.qr(code)
+        val scale = maxOf(1, (240 * d).toInt() / rows.size)
+        val w = rows.size * scale
+        val px = IntArray(w * w) { i -> if (rows[i / w / scale][i % w / scale]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((24 * d).toInt(), (12 * d).toInt(), (24 * d).toInt(), 0)
+        }
+        box.addView(ImageView(this).apply { setImageBitmap(android.graphics.Bitmap.createBitmap(px, w, w, android.graphics.Bitmap.Config.ARGB_8888)) })
+        box.addView(TextView(this).apply {
+            text = code; textSize = 13f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(getColor(R.color.ink))
+            setPadding(0, (10 * d).toInt(), 0, (6 * d).toInt())
+        })
+        box.addView(TextView(this).apply { text = getString(R.string.pair_warn); textSize = 12f; setTextColor(getColor(R.color.inkMuted)) })
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.pair_title, k.kid, Pairing.fingerprint(k.bytes)))
+            .setView(box).setPositiveButton(android.R.string.ok, null).create()
+        dlg.window?.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dlg.show()
+    }
+
+    /** Join from a pasted pairing string. No in-app camera scanning: the phone's camera app reads the QR, then paste. */
+    private fun joinTeam(done: () -> Unit) {
+        val d = resources.displayMetrics.density
+        val code = EditText(this).apply {
+            hint = getString(R.string.pair_join_hint); inputType = SECRET_INPUT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            typeface = android.graphics.Typeface.MONOSPACE; textSize = 14f
+            setBackgroundResource(R.drawable.input_bg); setHintTextColor(getColor(R.color.label))
+            setPadding((16 * d).toInt(), (13 * d).toInt(), (16 * d).toInt(), (13 * d).toInt())
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding((24 * d).toInt(), (12 * d).toInt(), (24 * d).toInt(), 0)
+            addView(code)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.pair_join_note); textSize = 12f; setTextColor(getColor(R.color.inkMuted))
+                setPadding((4 * d).toInt(), (8 * d).toInt(), 0, 0)
+            })
+        }
+        android.app.AlertDialog.Builder(this).setTitle(R.string.pair_join_title).setView(box)
+            .setPositiveButton(R.string.pair_join) { _, _ ->
+                val k = try { Pairing.decode(code.text.toString()) } catch (e: IllegalArgumentException) {
+                    Toast.makeText(this, getString(R.string.pair_bad, e.message), Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (storeKey(k)) {
+                    Toast.makeText(this, getString(R.string.pair_joined, k.kid, Pairing.fingerprint(k.bytes)), Toast.LENGTH_LONG).show()
+                    done()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
     }
 
     /** A lone chip row (no bubble) under the last message — used for the phrase-snap offer. */
@@ -959,6 +1048,8 @@ class MainActivity : Activity() {
     companion object {
         private const val SILENCE_RMS = 0.004
         private const val SENT = 0; private const val RECV = 1; private const val ALERTK = 2
+        private const val SECRET_INPUT = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         private const val RELAY_ENV = 9   // RelayTransport wraps every frame we send: origin(2) + ttl|hops + its own header/CRC
         val LANG_NAMES = listOf(
             "English", "हिन्दी", "বাংলা", "தமிழ்", "తెలుగు",
