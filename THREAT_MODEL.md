@@ -2,7 +2,7 @@
 
 What a team key protects, what it doesn't, what it costs on the wire, and how a team moves to it.
 It describes the code of two PRs for #13: **the SEC wrapper PR** (#16) and **the key storage/pairing
-PR**. Until both are merged, `main` still has the older text-only encryption described under
+PR** (#17). Until both are merged, `main` still has the older text-only encryption described under
 [Migration](#migration).
 
 ## The short version
@@ -41,7 +41,7 @@ audio, and drops (and counts) forged, replayed, reflected (own node id), unknown
 bits, envelope `origin` != node id, envelope prio/seq != SEC header, and any non-SEC frame.
 Retransmits are re-sealed with a fresh counter, so a repeated counter is always a drop.
 
-**The key storage/pairing PR.** The team key is stored wrapped by an AES-256-GCM key that lives in
+**The key storage/pairing PR (#17).** The team key is stored wrapped by an AES-256-GCM key that lives in
 AndroidKeyStore, in `noBackupFilesDir`, so backups and device transfer never carry it. A team can use
 a random 16 B key shared as a QR code instead of a passphrase. Keys carry a `kid`; after a rotation
 the old key is still accepted on receive for a grace window (24 h by default), then dropped. Both
@@ -136,8 +136,7 @@ These are in the SEC wrapper PR's description; here they are spelled out.
 2. **Stale frames to a phone that never heard the sender.** There's no clock or handshake, so
    freshness is only "newer than what I've seen from this node id". A phone with no saved mark for
    node N accepts each captured frame from N once: any number of them in counter order, plus older
-   ones within 64 of the newest it has taken. The SEC wrapper PR's description puts it as "accepts
-   one old captured frame from N once"; the exact rule is once per frame. The same holds for a phone
+   ones within 64 of the newest it has taken. The same holds for a phone
    that has a mark for N but missed frames above it (it was out of range): a captured copy of those
    is accepted later, the same way a legitimately late relay copy is. So an old ALERT can be played to
    a phone that joined later or was away. Fixing it needs a time field in the AAD (phones' clocks) or
