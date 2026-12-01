@@ -30,6 +30,8 @@ class NsdTransport(
     private val ctx: Context,
     private val onFrame: (ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
+    /** Size cap + accept/frame rate limits, shared with BtTransport (drops counted in inbound.drops). */
+    private val inbound: Inbound = Inbound(),
 ) : Transport {
     companion object {
         const val FIXED_PORT = 47474
@@ -69,7 +71,11 @@ class NsdTransport(
         server = srv
         Thread {
             try {
-                while (!srv.isClosed) srv.accept().let { attach(it, it.inetAddress.hostAddress ?: "peer") }
+                while (!srv.isClosed) srv.accept().let { s ->
+                    // a connect flood must not turn into one thread per socket: over the limit = closed at once
+                    if (inbound.admitConnection(s.inetAddress, sockets.size)) attach(s, s.inetAddress.hostAddress ?: "peer")
+                    else try { s.close() } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
         }.start()
 
@@ -130,7 +136,9 @@ class NsdTransport(
                     val p = DatagramPacket(buf, buf.size)
                     ds.receive(p)
                     val parts = String(p.data, 0, p.length).split(' ')
-                    if (parts.size == 3 && parts[0] == "ITANTRA" && parts[1] != myName)
+                    // charged only when it would dial: steady beacons from connected peers cost nothing
+                    if (parts.size == 3 && parts[0] == "ITANTRA" && parts[1] != myName &&
+                        !connectedTo(p.address) && p.address !in dialing && inbound.dials.allow(p.address))
                         dial(p.address, parts[2].toIntOrNull() ?: FIXED_PORT, parts[1])
                 } catch (_: Exception) { }
             }
@@ -168,7 +176,7 @@ class NsdTransport(
         onStatus("connected to $label")
         Thread {
             try {
-                pumpFrames(DataInputStream(s.getInputStream()), onFrame)
+                inbound.pump(DataInputStream(s.getInputStream()), s.inetAddress, onFrame)   // per host: its sockets share a bucket
             } catch (_: Exception) {
                 sockets.remove(s); labels.remove(s)
                 try { s.close() } catch (_: Exception) {}

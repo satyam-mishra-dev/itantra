@@ -21,6 +21,7 @@ class BtTransport(
     private val ctx: Context,
     private val onFrame: (ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
+    private val inbound: Inbound = Inbound(),
 ) : Transport {
     private val uuid: UUID = UUID.fromString("6a746e74-7261-4001-8000-00805f9b34fb") // "itantra" v1
     private val sockets = CopyOnWriteArrayList<BluetoothSocket>()
@@ -44,7 +45,10 @@ class BtTransport(
         Thread { // server
             try {
                 val srv = ad.listenUsingRfcommWithServiceRecord("iTantra", uuid)
-                while (running) attach(srv.accept())
+                while (running) srv.accept().let { s ->
+                    if (inbound.admitConnection(s.remoteDevice.address, sockets.size)) attach(s)
+                    else try { s.close() } catch (_: Exception) { }
+                }
             } catch (_: Exception) { }
         }.start()
         Thread { // client: dial every bonded device; keep retrying while we have no BT peer (the other phone may open the app later)
@@ -67,7 +71,7 @@ class BtTransport(
         onStatus("BT connected: " + (try { s.remoteDevice.name } catch (_: SecurityException) { null } ?: s.remoteDevice.address))
         Thread {
             try {
-                pumpFrames(DataInputStream(s.inputStream), onFrame)
+                inbound.pump(DataInputStream(s.inputStream), s.remoteDevice.address, onFrame)
             } catch (_: Exception) {
                 sockets.remove(s)
                 onStatus("BT peer disconnected")

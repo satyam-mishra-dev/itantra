@@ -1,0 +1,250 @@
+{
+ "team_key": "000102030405060708090a0b0c0d0e0f",
+ "tag": 8,
+ "sv": 1,
+ "keys": [
+  {
+   "node": 0,
+   "send_key": "cdca4158551740f5643585770b5bf343"
+  },
+  {
+   "node": 1,
+   "send_key": "d08d85a7ba12277b127e69dac2633b57"
+  },
+  {
+   "node": 12648430,
+   "send_key": "1af0cf30e3ed14b421aa4696e4187734"
+  },
+  {
+   "node": 4294967295,
+   "send_key": "33bc3f886e5adf419baf16ee54b094b5"
+  }
+ ],
+ "seal": [
+  {
+   "name": "text",
+   "node": 305446639,
+   "ctr": 1000,
+   "inner": "0105001c6cfdf9a41ef5892c1c3ff4916604f9e1ff972cea4f59e8ad8a9c3aa08013",
+   "sec": "35050031101234beef000003e82c3a5a6c9534dce13c97f69adaf8dfc925c68dabaa78561a349a4e7ac030a1deec4fdd5f660499577df1",
+   "env": "3905003abeef3035050031101234beef000003e82c3a5a6c9534dce13c97f69adaf8dfc925c68dabaa78561a349a4e7ac030a1deec4fdd5f660499577df108e8"
+  },
+  {
+   "name": "text_hi_prosody_loc",
+   "node": 305446639,
+   "ctr": 1001,
+   "inner": "4406001866d4dc954f062e761f5725530ed61d546f400d8f9633d366cd22",
+   "sec": "3406002d101234beef000003e968bcc04bb6644ee6aa0c0071ab942294058f050a9a642df387d8e93d788f190250276649ad27",
+   "env": "38060036beef303406002d101234beef000003e968bcc04bb6644ee6aa0c0071ab942294058f050a9a642df387d8e93d788f190250276649ad27a8ba"
+  },
+  {
+   "name": "phrase",
+   "node": 305446639,
+   "ctr": 1002,
+   "inner": "3c070003930002a89e",
+   "sec": "34070018101234beef000003eade0fb1c9e9a7e9c846b45e1f60e366f704",
+   "env": "38070021beef3034070018101234beef000003eade0fb1c9e9a7e9c846b45e1f60e366f7045a0d"
+  },
+  {
+   "name": "phrase_slot",
+   "node": 305446639,
+   "ctr": 1003,
+   "inner": "3d0800049301040c5c16",
+   "sec": "35080019101234beef000003ebad2106ed6dc8dcb0a8e28e3aad9478692a96",
+   "env": "39080022beef3035080019101234beef000003ebad2106ed6dc8dcb0a8e28e3aad9478692a968477"
+  },
+  {
+   "name": "ack",
+   "node": 305446639,
+   "ctr": 1004,
+   "inner": "060500010053fd",
+   "sec": "36050016101234beef000003ec5bb964f441e2157afc4acedd9cf668",
+   "env": "3a05001fbeef3036050016101234beef000003ec5bb964f441e2157afc4acedd9cf668eef0"
+  },
+  {
+   "name": "nack",
+   "node": 305446639,
+   "ctr": 1005,
+   "inner": "0e040001013745",
+   "sec": "36040016101234beef000003ed5509ead420c93dfa7dae481de75d72",
+   "env": "3a04001fbeef3036040016101234beef000003ed5509ead420c93dfa7dae481de75d7272d5"
+  }
+ ],
+ "reject": [
+  {
+   "name": "flip prio",
+   "hex": "35070018101234beef0000004d08b63fff6d7236e67204ced269fdb6b1e7",
+   "reason": "forged"
+  },
+  {
+   "name": "flip seq",
+   "hex": "34060018101234beef0000004d08b63fff6d7236e67204ced269fdb68015",
+   "reason": "forged"
+  },
+  {
+   "name": "flip node",
+   "hex": "34070018101234beee0000004d08b63fff6d7236e67204ced269fdb6a0c0",
+   "reason": "forged"
+  },
+  {
+   "name": "flip counter",
+   "hex": "34070018101234beef0000004c08b63fff6d7236e67204ced269fdb63d57",
+   "reason": "forged"
+  },
+  {
+   "name": "flip ciphertext",
+   "hex": "34070018101234beef0000004d09b63fff6d7236e67204ced269fdb63b8f",
+   "reason": "forged"
+  },
+  {
+   "name": "flip tag",
+   "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced269fdb78552",
+   "reason": "forged"
+  },
+  {
+   "name": "reserved ver bits",
+   "hex": "74070018101234beef0000004d08b63fff6d7236e67204ced269fdb6215a",
+   "reason": "unknown"
+  },
+  {
+   "name": "unknown sv",
+   "hex": "34070018201234beef0000004d08b63fff6d7236e67204ced269fdb65586",
+   "reason": "unknown"
+  },
+  {
+   "name": "unknown kid",
+   "hex": "34070018111234beef0000004d08b63fff6d7236e67204ced269fdb6a270",
+   "reason": "unknown"
+  },
+  {
+   "name": "bad crc",
+   "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced269fdb69572",
+   "reason": "malformed"
+  },
+  {
+   "name": "truncated",
+   "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced23075",
+   "reason": "malformed"
+  },
+  {
+   "name": "wrong team key",
+   "hex": "34070018101234beef0000004dc85836819e6a04179add86b7f71361e684",
+   "reason": "forged"
+  },
+  {
+   "name": "plain text (downgrade)",
+   "hex": "0105001c6cfdf9a41ef5892c1c3ff4916604f9e1ff972cea4f59e8ad8a9c3aa08013",
+   "reason": "downgrade"
+  },
+  {
+   "name": "plain phrase (downgrade)",
+   "hex": "3c070003930002a89e",
+   "reason": "downgrade"
+  },
+  {
+   "name": "plain ack (downgrade)",
+   "hex": "060500010053fd",
+   "reason": "downgrade"
+  },
+  {
+   "name": "old VER_ENC (downgrade)",
+   "hex": "84030021000000000000000000000000021a2f8d196f8f8ff1e8e07eff929fbee6076a6335b688",
+   "reason": "downgrade"
+  },
+  {
+   "name": "relay origin != node",
+   "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced269fdb69573",
+   "reason": "origin",
+   "env": "38070021bef03034070018101234beef0000004d08b63fff6d7236e67204ced269fdb69573ea49"
+  },
+  {
+   "name": "relay envelope prio flipped",
+   "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced269fdb69573",
+   "reason": "envelope",
+   "env": "39070021beef3034070018101234beef0000004d08b63fff6d7236e67204ced269fdb69573ae46"
+  }
+ ],
+ "replay": [
+  [
+   5,
+   true
+  ],
+  [
+   5,
+   false
+  ],
+  [
+   3,
+   true
+  ],
+  [
+   4,
+   true
+  ],
+  [
+   3,
+   false
+  ],
+  [
+   70,
+   true
+  ],
+  [
+   6,
+   false
+  ],
+  [
+   7,
+   true
+  ],
+  [
+   69,
+   true
+  ],
+  [
+   70,
+   false
+  ],
+  [
+   200,
+   true
+  ],
+  [
+   137,
+   true
+  ],
+  [
+   136,
+   false
+  ],
+  [
+   199,
+   true
+  ],
+  [
+   300,
+   true
+  ],
+  [
+   4294967295,
+   true
+  ],
+  [
+   0,
+   false
+  ]
+ ],
+ "seal_kid": {
+  "kid": 5,
+  "node": 305446639,
+  "ctr": 2000,
+  "inner": "3c070003930002a89e",
+  "sec": "34070018151234beef000007d088668859b732f6f626a73329538cf845ee"
+ },
+ "reject_ok": {
+  "hex": "34070018101234beef0000004d08b63fff6d7236e67204ced269fdb69573",
+  "env": "38070021beef3034070018101234beef0000004d08b63fff6d7236e67204ced269fdb695735a0d",
+  "node": 305446639,
+  "ctr": 77
+ }
+}

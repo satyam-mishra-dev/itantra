@@ -42,6 +42,8 @@ dependencies {
     // releases into app/libs/ (see README). Build stays green without it (P2 wiring).
     val sherpa = file("libs/sherpa-onnx.aar")
     if (sherpa.exists()) implementation(files(sherpa))
+    // QR display for team key pairing (#13): zxing core is the pure-Java encoder, no camera or Play services
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // android.jar provides org.json on-device
